@@ -283,6 +283,25 @@ CREATE TABLE IF NOT EXISTS pedidos_repuestos (
   INDEX idx_pedidos_repuestos_fecha_pedido (fecha_pedido)
 );
 
+CREATE TABLE IF NOT EXISTS pedidos_motos (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  fecha DATE NOT NULL,
+  moto VARCHAR(255) NOT NULL,
+  cliente VARCHAR(255) NOT NULL,
+  celular VARCHAR(50) NULL,
+  comentarios TEXT NULL,
+  vendedor VARCHAR(255) NULL,
+  estado VARCHAR(30) NOT NULL,
+  fecha_entrega DATE NULL,
+  apronte_id BIGINT NULL,
+  cliente_id BIGINT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_pedidos_motos_fecha (fecha),
+  INDEX idx_pedidos_motos_estado (estado),
+  INDEX idx_pedidos_motos_apronte (apronte_id)
+);
+
 CREATE TABLE IF NOT EXISTS pedidos_repuestos_items (
   id BIGINT AUTO_INCREMENT PRIMARY KEY,
   pedido_id BIGINT NOT NULL,

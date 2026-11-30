@@ -13,6 +13,7 @@ import * as motos from './motos.js'
 import * as registros from './registros.js'
 import * as ventas from './ventas.js'
 import * as pedidosRepuestos from './pedidos-repuestos.js'
+import * as pedidosMotos from './pedidos-motos.js'
 
 let ingresosModulePromise = null
 
@@ -129,6 +130,13 @@ export async function handleIpc(channel, args) {
       return pedidosRepuestos.actualizarEstadoPedidoRepuestos(args[0] || {})
     case 'pedidos-repuestos:delete':
       return pedidosRepuestos.borrarPedidoRepuestos(args[0] || {})
+
+    case 'pedidos-motos:list':
+      return pedidosMotos.listarPedidosMotos()
+    case 'pedidos-motos:save':
+      return pedidosMotos.guardarPedidoMoto(args[0] || {})
+    case 'pedidos-motos:delete':
+      return pedidosMotos.borrarPedidoMoto(args[0] || {})
 
     // Ingresos / egresos
     case 'ingresos:list':

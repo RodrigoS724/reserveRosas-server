@@ -172,7 +172,7 @@ function buildApronteMutationInput(anterior, incoming, actorRole) {
   }
 }
 
-async function ensureAprontesSchema() {
+export async function ensureAprontesSchema() {
   if (schemaReady) return
 
   const statements = [
@@ -348,7 +348,7 @@ function validarFechaAgendaApronteCreacion(fechaIso, hora) {
 
 async function validarCupoDisponible(conn, fecha, hora, excludeId = null) {
   const [horRows] = await conn.execute(
-    'SELECT cupo FROM horarios_aprontes WHERE hora = ? AND activo = 1',
+    'SELECT cupo FROM horarios_aprontes WHERE hora = ? AND activo = 1 FOR UPDATE',
     [hora]
   )
 
@@ -376,7 +376,7 @@ async function validarCupoDisponible(conn, fecha, hora, excludeId = null) {
   }
 }
 
-export async function crearApronte(data) {
+export async function crearApronte(data, connection = null) {
   await ensureAprontesSchema()
   const actor = getActor(data)
   assertCanCreateApronte(actor.role)
@@ -388,7 +388,7 @@ export async function crearApronte(data) {
   const creatorRole = normalizeRole(actor.role)
   const { cliente, vehiculo, apronte } = buildApronteDomainPayload(payload)
 
-  return withTransaction(async (conn) => {
+  const crear = async (conn) => {
     await validarCupoDisponible(conn, fechaNormalizada, horaNormalizada)
 
     const clienteId = await upsertCliente(conn, {
@@ -476,7 +476,8 @@ export async function crearApronte(data) {
     }
 
     return { apronteId: Number(result.insertId), clienteId, vehiculoId }
-  })
+  }
+  return connection ? crear(connection) : withTransaction(crear)
 }
 
 export async function obtenerApronte(id) {
@@ -601,11 +602,18 @@ export async function actualizarApronte(id, data) {
 
 export async function borrarApronte(input) {
   await ensureAprontesSchema()
+  const { ensurePedidosMotosSchema } = await import('./pedidos-motos.js')
+  await ensurePedidosMotosSchema()
   const payload = typeof input === 'object' && input !== null ? input : { id: input }
   const actor = getActor(payload)
   assertCanDeleteApronte(actor.role)
   const apronteId = Number(payload?.id || input)
-  await execute('DELETE FROM aprontes WHERE id = ?', [apronteId])
+  await withTransaction(async (conn) => {
+    await conn.execute('SELECT id FROM aprontes WHERE id = ? FOR UPDATE', [apronteId])
+    const [pedidos] = await conn.execute('SELECT id FROM pedidos_motos WHERE apronte_id = ? LIMIT 1 FOR UPDATE', [apronteId])
+    if (pedidos.length) throw new Error('No se puede eliminar un apronte vinculado a un pedido de moto')
+    await conn.execute('DELETE FROM aprontes WHERE id = ?', [apronteId])
+  })
 }
 
 export async function obtenerAprontesPendientesAlertaGarantia() {
