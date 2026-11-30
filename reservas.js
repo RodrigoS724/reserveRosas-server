@@ -1,4 +1,5 @@
 import { execute, withTransaction } from './db.js'
+import { createHash } from 'node:crypto'
 import { registrarMarcaModelo } from './motos.js'
 import { normalizeDate, normalizeHora, normalizeMatricula, normalizeText } from './utils.js'
 import {
@@ -154,12 +155,12 @@ function buildReservasPresentationSelect(columns) {
 async function upsertClienteMysql(conn, data) {
   const cedula = normalizeCedula(data.cedula)
   if (cedula) {
-    const [rows] = await conn.execute('SELECT id FROM clientes WHERE cedula = ? LIMIT 1', [cedula])
-    const id = rows[0]?.id
-    if (id) {
-      await conn.execute('UPDATE clientes SET nombre = ?, telefono = ? WHERE id = ?', [data.nombre, data.telefono, id])
-      return Number(id)
-    }
+    const [result] = await conn.execute(
+      `INSERT INTO clientes (cedula, nombre, telefono) VALUES (?, ?, ?)
+       ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), nombre = VALUES(nombre), telefono = VALUES(telefono)`,
+      [cedula, data.nombre, data.telefono]
+    )
+    return Number(result.insertId)
   }
   const [result] = await conn.execute('INSERT INTO clientes (cedula, nombre, telefono) VALUES (?, ?, ?)', [cedula || null, data.nombre, data.telefono])
   return Number(result.insertId)
@@ -500,14 +501,33 @@ function validateRequired(data) {
   }
 }
 
-export async function crearReserva(data) {
+export class ReservaWebError extends Error {
+  constructor(message, statusCode) {
+    super(message)
+    this.statusCode = statusCode
+  }
+}
+
+export async function crearReserva(data, { desdeWeb = false } = {}) {
   const actor = getActor(data)
   assertCanCreateReserva(actor.role)
   validateRequired(data)
-  validarReserva(data)
-  validarCondicionesSubtipo(data)
 
   const normalized = normalizeReservaInput({ ...data })
+  if (desdeWeb && normalized.tipo_turno !== 'Toma de moto' && !String(normalized.detalles || '').trim()) {
+    throw new ReservaWebError('Describí el problema o trabajo necesario de la moto', 400)
+  }
+  const cedulaWeb = desdeWeb && normalized.tipo_turno !== 'Toma de moto'
+    ? normalizeCedula(normalized.cedula).replace(/^0+/, '')
+    : ''
+  if (desdeWeb && normalized.tipo_turno !== 'Toma de moto' && !cedulaWeb) {
+    throw new ReservaWebError('Cédula inválida', 400)
+  }
+  validarReserva(data)
+  validarCondicionesSubtipo(data)
+  const lockName = cedulaWeb
+    ? 'reserva-web:' + createHash('sha256').update(cedulaWeb).digest('hex').slice(0, 40)
+    : undefined
   const fechaNormalizada = normalizeDate(normalized.fecha)
   const horaNormalizada = normalizeHora(normalized.hora)
   const matriculaNormalizada = normalizeMatricula(normalized.matricula).slice(0, 10)
@@ -525,6 +545,18 @@ export async function crearReserva(data) {
     })
 
     const tipoTurnoCodigo = codigoTipoTurno(normalized.tipo_turno)
+    if (desdeWeb && tipoTurnoCodigo !== 'toma') {
+      const [duplicadas] = await conn.execute(
+        `SELECT id FROM reservas
+         WHERE fecha = ? AND (cliente_id = ? OR
+           TRIM(LEADING '0' FROM REPLACE(REPLACE(REPLACE(IFNULL(cedula, ''), '.', ''), '-', ''), ' ', '')) = ?)
+         LIMIT 1 FOR UPDATE`,
+        [fechaNormalizada, clienteId, cedulaWeb]
+      )
+      if (duplicadas.length) {
+        throw new ReservaWebError('Ya existe una reserva con esta cédula para el día seleccionado', 409)
+      }
+    }
     const tipoTurnoId = await obtenerTipoTurnoId(conn, tipoTurnoCodigo)
     const estadoId = await obtenerEstadoId(conn, 'dt_estado_reserva', codigoEstadoReserva('pendiente'))
 
@@ -648,7 +680,7 @@ export async function crearReserva(data) {
     }
 
     return reservaId
-  })
+  }, { lockName })
 }
 
 export async function obtenerReserva(id) {

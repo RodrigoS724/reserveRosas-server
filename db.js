@@ -45,9 +45,17 @@ export async function execute(sql, params = []) {
   return rows
 }
 
-export async function withTransaction(fn) {
+export async function withTransaction(fn, { lockName } = {}) {
   const conn = await getPool().getConnection()
+  let locked = false
   try {
+    if (lockName) {
+      const [rows] = await conn.execute('SELECT GET_LOCK(?, 10) AS acquired', [lockName])
+      if (Number(rows[0]?.acquired) !== 1) {
+        throw new Error('No se pudo obtener el bloqueo para la reserva')
+      }
+      locked = true
+    }
     await conn.beginTransaction()
     const result = await fn(conn)
     await conn.commit()
@@ -58,6 +66,17 @@ export async function withTransaction(fn) {
     } catch {}
     throw error
   } finally {
+    if (locked) {
+      try {
+        const [rows] = await conn.execute('SELECT RELEASE_LOCK(?) AS released', [lockName])
+        if (Number(rows[0]?.released) !== 1) {
+          throw new Error('No se pudo liberar el bloqueo para la reserva')
+        }
+      } catch (error) {
+        conn.destroy()
+        throw error
+      }
+    }
     conn.release()
   }
 }

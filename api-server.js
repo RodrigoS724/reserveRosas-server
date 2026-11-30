@@ -237,7 +237,7 @@ async function handleRest(req, res, url, parts) {
     if (method === 'POST') {
       if (parts.length === 2) {
         const body = await readJson(req)
-        const id = await reservas.crearReserva(body)
+        const id = await reservas.crearReserva(body, { desdeWeb: true })
         ok(res, { id }, 201)
         return true
       }
@@ -769,7 +769,7 @@ const server = http.createServer(async (req, res) => {
       if (handled) return
     } catch (error) {
       const message = error?.message || String(error)
-      fail(res, 500, message)
+      fail(res, error instanceof reservas.ReservaWebError ? error.statusCode : 500, message)
       return
     }
   }
