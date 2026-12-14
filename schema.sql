@@ -275,6 +275,7 @@ CREATE TABLE IF NOT EXISTS pedidos_repuestos (
   fecha_consulta DATE NULL,
   fecha_aviso DATE NULL,
   fecha_pedido DATE NULL,
+  fecha_encargado DATE NULL,
   estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
   notas TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,

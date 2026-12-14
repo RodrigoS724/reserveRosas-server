@@ -1,6 +1,6 @@
 import { execute, withTransaction } from './db.js'
 
-const ESTADOS = new Set(['pendiente', 'encargado', 'consultado', 'avisado'])
+const ESTADOS = new Set(['pendiente', 'encargado', 'consultado', 'avisado', 'sin_respuesta'])
 
 let schemaReady = false
 
@@ -19,9 +19,10 @@ function cleanAmount(value) {
 }
 
 function cleanDate(value) {
-  const text = cleanText(value, 10)
+  const text = String(value ?? '').trim()
   if (!text) return null
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+  const date = new Date(`${text}T00:00:00Z`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== text) {
     throw new Error('La fecha debe tener formato AAAA-MM-DD')
   }
   return text
@@ -68,6 +69,7 @@ async function ensureSchema() {
       fecha_consulta DATE NULL,
       fecha_aviso DATE NULL,
       fecha_pedido DATE NULL,
+      fecha_encargado DATE NULL,
       estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
       notas TEXT NULL,
       created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -76,6 +78,19 @@ async function ensureSchema() {
       INDEX idx_pedidos_repuestos_fecha_pedido (fecha_pedido)
     )`
   )
+
+  const columns = await execute(
+    `SELECT COUNT(*) AS total FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    ['pedidos_repuestos', 'fecha_encargado']
+  )
+  if (!Number(columns[0]?.total)) {
+    try {
+      await execute('ALTER TABLE pedidos_repuestos ADD COLUMN fecha_encargado DATE NULL')
+    } catch (error) {
+      if (error.code !== 'ER_DUP_FIELDNAME') throw error
+    }
+  }
 
   await execute(
     `CREATE TABLE IF NOT EXISTS pedidos_repuestos_items (
@@ -105,6 +120,7 @@ function mapPedido(row) {
     fecha_consulta: row.fecha_consulta ? String(row.fecha_consulta) : '',
     fecha_aviso: row.fecha_aviso ? String(row.fecha_aviso) : '',
     fecha_pedido: row.fecha_pedido ? String(row.fecha_pedido) : '',
+    fecha_encargado: row.fecha_encargado ? String(row.fecha_encargado) : '',
     estado: String(row.estado || 'pendiente'),
     notas: String(row.notas || ''),
     created_at: String(row.created_at || ''),
@@ -145,10 +161,10 @@ async function loadItems(pedidos) {
 export async function listarPedidosRepuestos() {
   await ensureSchema()
   const rows = await execute(
-    `SELECT id, cliente, proveedor, telefono_cliente, fecha_consulta, fecha_aviso, fecha_pedido,
+    `SELECT id, cliente, proveedor, telefono_cliente, fecha_consulta, fecha_aviso, fecha_pedido, fecha_encargado,
             estado, notas, created_at, updated_at
      FROM pedidos_repuestos
-     ORDER BY FIELD(estado, 'pendiente', 'consultado', 'encargado', 'avisado'), fecha_pedido DESC, id DESC`
+     ORDER BY FIELD(estado, 'pendiente', 'consultado', 'sin_respuesta', 'encargado', 'avisado'), fecha_pedido DESC, id DESC`
   )
   return loadItems(rows.map(mapPedido))
 }
@@ -163,14 +179,16 @@ export async function crearPedidoRepuestos(payload = {}) {
   const fechaAviso = cleanDate(payload.fecha_aviso)
   const fechaPedido = cleanDate(payload.fecha_pedido) || new Date().toISOString().slice(0, 10)
   const estado = normalizeEstado(payload.estado)
+  const fechaEncargado = cleanDate(payload.fecha_encargado)
+  if (estado === 'encargado' && !fechaEncargado) throw new Error('La fecha de encargado es obligatoria')
   const notas = cleanText(payload.notas, 4000)
 
   return withTransaction(async (connection) => {
     const [result] = await connection.execute(
       `INSERT INTO pedidos_repuestos (
-        cliente, proveedor, telefono_cliente, fecha_consulta, fecha_aviso, fecha_pedido, estado, notas
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      [cliente || null, proveedor || null, telefonoCliente || null, fechaConsulta, fechaAviso, fechaPedido, estado, notas || null]
+        cliente, proveedor, telefono_cliente, fecha_consulta, fecha_aviso, fecha_pedido, fecha_encargado, estado, notas
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [cliente || null, proveedor || null, telefonoCliente || null, fechaConsulta, fechaAviso, fechaPedido, fechaEncargado, estado, notas || null]
     )
     const pedidoId = Number(result.insertId)
 
@@ -200,15 +218,20 @@ export async function actualizarPedidoRepuestos(payload = {}) {
   const fechaAviso = cleanDate(payload.fecha_aviso)
   const fechaPedido = cleanDate(payload.fecha_pedido)
   const estado = normalizeEstado(payload.estado)
+  const fechaEncargado = cleanDate(payload.fecha_encargado)
   const notas = cleanText(payload.notas, 4000)
 
   return withTransaction(async (connection) => {
+    const [existing] = await connection.execute('SELECT fecha_encargado FROM pedidos_repuestos WHERE id = ? FOR UPDATE', [id])
+    if (!existing.length) throw new Error('Pedido no encontrado')
+    const fechaFinal = Object.prototype.hasOwnProperty.call(payload, 'fecha_encargado') ? fechaEncargado : existing[0].fecha_encargado
+    if (estado === 'encargado' && !fechaFinal) throw new Error('La fecha de encargado es obligatoria')
     const [result] = await connection.execute(
       `UPDATE pedidos_repuestos
        SET cliente = ?, proveedor = ?, telefono_cliente = ?, fecha_consulta = ?, fecha_aviso = ?,
-           fecha_pedido = ?, estado = ?, notas = ?
+           fecha_pedido = ?, fecha_encargado = ?, estado = ?, notas = ?
        WHERE id = ?`,
-      [cliente || null, proveedor || null, telefonoCliente || null, fechaConsulta, fechaAviso, fechaPedido, estado, notas || null, id]
+      [cliente || null, proveedor || null, telefonoCliente || null, fechaConsulta, fechaAviso, fechaPedido, fechaFinal, estado, notas || null, id]
     )
     if (result.affectedRows === 0) throw new Error('Pedido no encontrado')
 
@@ -230,6 +253,16 @@ export async function actualizarEstadoPedidoRepuestos(payload = {}) {
   const id = Number(payload.id)
   if (!Number.isInteger(id) || id <= 0) throw new Error('ID de pedido invalido')
   const estado = normalizeEstado(payload.estado)
+  if (estado === 'encargado') {
+    const fechaEncargado = cleanDate(payload.fecha_encargado)
+    if (!fechaEncargado) throw new Error('La fecha de encargado es obligatoria')
+    const result = await execute(
+      'UPDATE pedidos_repuestos SET estado = ?, fecha_encargado = ? WHERE id = ?',
+      [estado, fechaEncargado, id]
+    )
+    if (result.affectedRows === 0) throw new Error('Pedido no encontrado')
+    return { ok: true }
+  }
   const result = await execute(
     'UPDATE pedidos_repuestos SET estado = ?, fecha_aviso = IF(? = \'avisado\' AND fecha_aviso IS NULL, CURDATE(), fecha_aviso) WHERE id = ?',
     [estado, estado, id]
