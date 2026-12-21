@@ -44,6 +44,48 @@ async function ensureColumn(tableName, columnName, definition) {
   await execute(`ALTER TABLE ${tableName} ADD COLUMN ${columnName} ${definition}`)
 }
 
+async function ensureNullableApronteColumn(columnName) {
+  const rows = await execute(
+    `SELECT COLUMN_TYPE AS column_type, IS_NULLABLE AS is_nullable
+     FROM INFORMATION_SCHEMA.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'aprontes' AND COLUMN_NAME = ?`,
+    [columnName]
+  )
+  const column = rows[0]
+  if (!column) throw new Error(`No existe la columna aprontes.${columnName}`)
+  if (column.is_nullable === 'YES') return
+  const type = String(column.column_type || '').toLowerCase()
+  const allowed = columnName === 'hora'
+    ? /^varchar\(\d+\)$/
+    : /^(?:bigint|int)(?:\(\d+\))?(?: unsigned)?$/
+  if (!allowed.test(type)) throw new Error(`Tipo inesperado para aprontes.${columnName}: ${type}`)
+  await execute(`ALTER TABLE aprontes MODIFY COLUMN ${columnName} ${type} NULL`)
+}
+
+const ITEMS_CONSTANCIA = [
+  'manual', 'herramientas', 'luces', 'senaleros', 'rayas', 'roturas',
+  'garantia', 'service', 'bateria'
+]
+
+function normalizarConstancia(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Constancia invalida')
+  const respuestas = value.respuestas
+  if (!respuestas || typeof respuestas !== 'object' || Array.isArray(respuestas)) throw new Error('Respuestas de constancia invalidas')
+  const resultado = {}
+  for (const key of ITEMS_CONSTANCIA) {
+    const respuesta = respuestas[key] ?? null
+    if (respuesta !== null && respuesta !== 'si' && respuesta !== 'no') throw new Error(`Respuesta invalida: ${key}`)
+    resultado[key] = respuesta
+  }
+  const fechaRetiro = cleanOptionalDate(value.fecha_retiro)
+  return JSON.stringify({
+    respuestas: resultado,
+    persona_retira: cleanText(value.persona_retira, 255),
+    celular_retira: cleanText(value.celular_retira, 30),
+    fecha_retiro: fechaRetiro ? normalizeDate(fechaRetiro) : null
+  })
+}
+
 function cleanText(value, maxLen = 255) {
   const text = String(value || '').trim()
   return text.length > maxLen ? text.slice(0, maxLen) : text
@@ -231,12 +273,12 @@ async function ensureAprontesSchema() {
     )`,
     `CREATE TABLE IF NOT EXISTS aprontes (
       id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-      cliente_id BIGINT UNSIGNED NOT NULL,
+      cliente_id BIGINT UNSIGNED NULL,
       vehiculo_id BIGINT UNSIGNED NULL,
       mecanico_id BIGINT UNSIGNED NULL,
       nombre VARCHAR(255) NULL,
       fecha DATE NOT NULL,
-      hora VARCHAR(10) NOT NULL,
+      hora VARCHAR(10) NULL,
       telefono VARCHAR(30) NULL,
       localidad VARCHAR(100) NULL,
       observaciones TEXT NULL,
@@ -244,6 +286,7 @@ async function ensureAprontesSchema() {
       modelo VARCHAR(100) NULL,
       numero_motor VARCHAR(100) NULL,
       factura VARCHAR(100) NULL,
+      constancia_entrega TEXT NULL,
       estado VARCHAR(60) NOT NULL DEFAULT 'APRONTE',
       repuestos_garantia TEXT NULL,
       correo_alerta_garantia VARCHAR(255) NULL,
@@ -274,6 +317,12 @@ async function ensureAprontesSchema() {
       }
     }
   }
+
+  await ensureColumn('aprontes', 'estado_id', 'BIGINT UNSIGNED NULL AFTER created_by_role')
+  await ensureColumn('aprontes', 'ingreso_id', 'BIGINT UNSIGNED NULL AFTER estado_id')
+  await ensureColumn('aprontes', 'constancia_entrega', 'TEXT NULL')
+  await ensureNullableApronteColumn('cliente_id')
+  await ensureNullableApronteColumn('hora')
 
   schemaReady = true
 }
@@ -309,6 +358,13 @@ function normalizeAprontePayload(data) {
     fecha: data.fecha,
     hora: data.hora
   }
+}
+
+function completarCamposConstancia(payload) {
+  for (const key of ['localidad', 'observaciones', 'marca', 'modelo', 'numero_motor', 'factura', 'repuestos_garantia']) {
+    if (!payload[key]) payload[key] = '-'
+  }
+  return payload
 }
 
 function horaEnMinutos(hora) {
@@ -382,28 +438,52 @@ export async function crearApronte(data) {
   await ensureAprontesSchema()
   const actor = getActor(data)
   assertCanCreateApronte(actor.role)
-  validateRequired(data)
-  const payload = normalizeAprontePayload(data)
+  const esConstancia = data.constancia_entrega != null
+  if (!esConstancia) throw new Error('La creacion de aprontes con clientes esta desactivada temporalmente')
+  if (esConstancia) {
+    for (const key of ['fecha', 'nombre', 'telefono']) {
+      if (!String(data[key] || '').trim()) throw new Error('Campo requerido: ' + key)
+    }
+  }
+  const constancia = esConstancia ? normalizarConstancia(data.constancia_entrega) : null
+  const datos = esConstancia ? {
+    ...data,
+    nombre: cleanText(data.nombre) || '-',
+    telefono: cleanText(data.telefono, 30) || '-',
+    localidad: '-',
+    marca: '-',
+    modelo: '-',
+    numero_motor: '-',
+    factura: cleanText(data.factura, 100) || '-'
+  } : data
+  if (!esConstancia) validateRequired(datos)
+  const payload = normalizeAprontePayload(datos)
+  if (esConstancia) completarCamposConstancia(payload)
   const fechaNormalizada = normalizeDate(payload.fecha)
-  const horaNormalizada = normalizeHora(payload.hora)
-  validarFechaAgendaApronteCreacion(fechaNormalizada, horaNormalizada)
+  const horaNormalizada = esConstancia ? null : normalizeHora(payload.hora)
+  if (horaNormalizada) validarFechaAgendaApronteCreacion(fechaNormalizada, horaNormalizada)
   const creatorRole = normalizeRole(actor.role)
   const cajaAprobado = requiresCajaApproval(creatorRole) ? 0 : 1
   const cajaAprobadoPor = cajaAprobado ? (actor.username || null) : null
   const { cliente, vehiculo, apronte } = buildApronteDomainPayload(payload)
 
+<<<<<<< Updated upstream
   return withTransaction(async (conn) => {
     await validarCupoDisponible(conn, fechaNormalizada, horaNormalizada)
+=======
+  const crear = async (conn) => {
+    if (horaNormalizada) await validarCupoDisponible(conn, fechaNormalizada, horaNormalizada)
+>>>>>>> Stashed changes
 
-    const clienteId = await upsertCliente(conn, {
+    const clienteId = esConstancia ? null : await upsertCliente(conn, {
       cedula: data.cedula,
       nombre: cliente.nombre,
       telefono: cliente.telefono,
       localidad: cliente.localidad
     })
 
-    let vehiculoId = Number(data.vehiculo_id || 0)
-    if (!vehiculoId) {
+    let vehiculoId = esConstancia ? null : Number(data.vehiculo_id || 0)
+    if (!esConstancia && !vehiculoId) {
       const codVehiculoId = await obtenerVehiculoCodigoId(conn, {
         marca: vehiculo.marca,
         modelo: vehiculo.modelo,
@@ -424,6 +504,7 @@ export async function crearApronte(data) {
     const [result] = await conn.execute(
       `INSERT INTO aprontes (
         cliente_id, vehiculo_id, mecanico_id, nombre, fecha, hora,
+<<<<<<< Updated upstream
         telefono, localidad, observacion,
         marca, modelo, numero_motor, factura,
         estado, repuestos_garantia,
@@ -432,6 +513,16 @@ export async function crearApronte(data) {
         created_by_username, created_by_role, caja_aprobado, caja_aprobado_at, caja_aprobado_por,
         estado_id, ingreso_id
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)` ,
+=======
+        telefono, localidad, observaciones,
+        marca, modelo, numero_motor, factura, constancia_entrega,
+        estado, repuestos_garantia,
+        correo_alerta_garantia, dias_alerta_garantia, fecha_alerta_garantia,
+        garantia_espera_desde, garantia_notificada, garantia_notificada_at,
+        created_by_username, created_by_role,
+        estado_id
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)` ,
+>>>>>>> Stashed changes
       [
         clienteId,
         vehiculoId,
@@ -446,6 +537,7 @@ export async function crearApronte(data) {
         payload.modelo,
         payload.numero_motor,
         payload.factura,
+        constancia,
         payload.estado,
         payload.repuestos_garantia,
         payload.correo_alerta_garantia,
@@ -463,7 +555,7 @@ export async function crearApronte(data) {
       ]
     )
 
-    await registrarVehiculoEvento(conn, {
+    if (clienteId) await registrarVehiculoEvento(conn, {
       clienteId,
       vehiculoId,
       apronteId: Number(result.insertId),
@@ -476,7 +568,7 @@ export async function crearApronte(data) {
       color: data.color || ''
     })
 
-    try {
+    if (!esConstancia) try {
       await registrarMarcaModelo(conn, payload.marca, payload.modelo)
     } catch (error) {
       console.warn('[Aprontes] No se pudo registrar marca/modelo:', error)
@@ -531,10 +623,28 @@ export async function actualizarApronte(id, data) {
 
     const merged = buildApronteMutationInput(anterior, data, actor.role)
 
-    validateRequired(merged)
+    const esConstancia = anterior.constancia_entrega != null
+    if (!esConstancia) validateRequired(merged)
+    if (esConstancia && !isTallerRole(actor.role)) {
+      for (const key of ['nombre', 'telefono']) {
+        if (Object.prototype.hasOwnProperty.call(data, key) && !String(data[key] || '').trim()) {
+          throw new Error('Campo requerido: ' + key)
+        }
+      }
+    }
     const payload = normalizeAprontePayload(merged)
+<<<<<<< Updated upstream
+=======
+    if (esConstancia) completarCamposConstancia(payload)
+    const mecanicoId = merged?.mecanico_id === null || merged?.mecanico_id === ''
+      ? null
+      : (Number(merged?.mecanico_id || 0) || null)
+>>>>>>> Stashed changes
     const fechaNormalizada = normalizeDate(payload.fecha)
-    const horaNormalizada = normalizeHora(payload.hora)
+    const horaNormalizada = esConstancia && !payload.hora ? null : normalizeHora(payload.hora)
+    const constancia = esConstancia && data.constancia_entrega !== undefined && !isTallerRole(actor.role)
+      ? normalizarConstancia(data.constancia_entrega)
+      : anterior.constancia_entrega
     const estadoAnterior = normalizeEstadoApronte(anterior.estado)
     const estadoNuevo = normalizeEstadoApronte(payload.estado)
     const entraEspera = estadoNuevo === 'ENTREGADA ESPERA DE GARANTIA' && estadoAnterior !== 'ENTREGADA ESPERA DE GARANTIA'
@@ -545,7 +655,7 @@ export async function actualizarApronte(id, data) {
     const cajaApprovalChanged = nextCajaAprobado !== Number(anterior.caja_aprobado ?? 1)
 
     const mismoHorario = fechaNormalizada === anterior.fecha && horaNormalizada === anterior.hora
-    if (!mismoHorario) {
+    if (horaNormalizada && !mismoHorario) {
       await validarCupoDisponible(conn, fechaNormalizada, horaNormalizada, apronteId)
     }
 
@@ -553,7 +663,12 @@ export async function actualizarApronte(id, data) {
       `UPDATE aprontes
        SET nombre = ?, fecha = ?, hora = ?,
            telefono = ?, localidad = ?, observaciones = ?,
+<<<<<<< Updated upstream
            marca = ?, modelo = ?, numero_motor = ?, factura = ?,
+=======
+           marca = ?, modelo = ?, numero_motor = ?, factura = ?, constancia_entrega = ?,
+           mecanico_id = ?,
+>>>>>>> Stashed changes
            estado = ?, repuestos_garantia = ?,
            correo_alerta_garantia = ?, dias_alerta_garantia = ?, fecha_alerta_garantia = ?,
            garantia_espera_desde = CASE
@@ -593,6 +708,11 @@ export async function actualizarApronte(id, data) {
         payload.modelo,
         payload.numero_motor,
         payload.factura,
+<<<<<<< Updated upstream
+=======
+        constancia,
+        mecanicoId,
+>>>>>>> Stashed changes
         estadoNuevo,
         payload.repuestos_garantia,
         payload.correo_alerta_garantia,
@@ -614,7 +734,7 @@ export async function actualizarApronte(id, data) {
       ]
     )
 
-    try {
+    if (!esConstancia) try {
       await registrarMarcaModelo(conn, payload.marca, payload.modelo)
     } catch (error) {
       console.warn('[Aprontes] No se pudo registrar marca/modelo:', error)

@@ -140,7 +140,7 @@ CREATE TABLE IF NOT EXISTS aprontes (
   mecanico_id INT NULL,
   nombre VARCHAR(255) NOT NULL,
   fecha DATE NOT NULL,
-  hora VARCHAR(10) NOT NULL,
+  hora VARCHAR(10) NULL,
   telefono VARCHAR(30),
   localidad VARCHAR(100),
   observaciones TEXT,
@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS aprontes (
   modelo VARCHAR(100),
   numero_motor VARCHAR(100),
   factura VARCHAR(100),
+  constancia_entrega TEXT NULL,
   estado VARCHAR(60) DEFAULT 'APRONTE',
   repuestos_garantia TEXT,
   correo_alerta_garantia VARCHAR(255),
@@ -268,3 +269,56 @@ CREATE TABLE IF NOT EXISTS ventas_creditos (
   INDEX idx_ventas_creditos_fecha (fecha)
 );
 
+<<<<<<< Updated upstream
+=======
+CREATE TABLE IF NOT EXISTS pedidos_repuestos (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  cliente VARCHAR(255) NULL,
+  proveedor VARCHAR(255) NULL,
+  telefono_cliente VARCHAR(50) NULL,
+  fecha_consulta DATE NULL,
+  fecha_aviso DATE NULL,
+  fecha_pedido DATE NULL,
+  fecha_encargado DATE NULL,
+  estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
+  fecha_estado DATETIME NULL,
+  notas TEXT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_pedidos_repuestos_estado (estado),
+  INDEX idx_pedidos_repuestos_fecha_pedido (fecha_pedido)
+);
+
+CREATE TABLE IF NOT EXISTS pedidos_motos (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  fecha DATE NOT NULL,
+  moto VARCHAR(255) NOT NULL,
+  cliente VARCHAR(255) NOT NULL,
+  celular VARCHAR(50) NULL,
+  comentarios TEXT NULL,
+  vendedor VARCHAR(255) NULL,
+  estado VARCHAR(30) NOT NULL,
+  fecha_entrega DATE NULL,
+  apronte_id BIGINT NULL,
+  cliente_id BIGINT NULL,
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  INDEX idx_pedidos_motos_fecha (fecha),
+  INDEX idx_pedidos_motos_estado (estado),
+  INDEX idx_pedidos_motos_apronte (apronte_id)
+);
+
+CREATE TABLE IF NOT EXISTS pedidos_repuestos_items (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  pedido_id BIGINT NOT NULL,
+  descripcion VARCHAR(500) NOT NULL,
+  disponibilidad VARCHAR(120) NULL,
+  precio_proveedor DECIMAL(12,2) NULL,
+  precio_publico DECIMAL(12,2) NULL,
+  estado VARCHAR(60) NOT NULL DEFAULT 'en espera',
+  created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  INDEX idx_pedidos_repuestos_items_pedido (pedido_id),
+  CONSTRAINT fk_pedidos_repuestos_items_pedido
+    FOREIGN KEY (pedido_id) REFERENCES pedidos_repuestos(id) ON DELETE CASCADE
+);
+>>>>>>> Stashed changes

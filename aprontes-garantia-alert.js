@@ -63,7 +63,8 @@ function shouldNotify(apronte, defaultDays = 7) {
 }
 
 function buildReminderText(apronte, limiteDias) {
-  const repuestos = String(apronte?.repuestos_garantia || '').trim() || 'Sin repuestos cargados'
+  const repuestosGuardados = String(apronte?.repuestos_garantia || '').trim()
+  const repuestos = !repuestosGuardados || repuestosGuardados === '-' ? 'Sin repuestos cargados' : repuestosGuardados
   const fechaPactada = String(apronte?.fecha_alerta_garantia || '').trim()
   return [
     'Alerta de garantia pendiente de repuestos',
