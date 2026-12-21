@@ -113,6 +113,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
   permissions_json TEXT,
   activo TINYINT DEFAULT 1,
   es_mecanico_default TINYINT DEFAULT 0,
+  acceso_contador_motos TINYINT NOT NULL DEFAULT 0,
   created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
@@ -277,11 +278,19 @@ CREATE TABLE IF NOT EXISTS pedidos_repuestos (
   fecha_pedido DATE NULL,
   fecha_encargado DATE NULL,
   estado VARCHAR(20) NOT NULL DEFAULT 'pendiente',
+  fecha_estado DATETIME NULL,
   notas TEXT NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   INDEX idx_pedidos_repuestos_estado (estado),
   INDEX idx_pedidos_repuestos_fecha_pedido (fecha_pedido)
+);
+
+CREATE TABLE IF NOT EXISTS contador_motos (
+  id BIGINT AUTO_INCREMENT PRIMARY KEY,
+  nombre VARCHAR(255) NOT NULL,
+  moto VARCHAR(255) NOT NULL,
+  fecha DATE NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS pedidos_motos (

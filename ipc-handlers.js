@@ -14,6 +14,7 @@ import * as registros from './registros.js'
 import * as ventas from './ventas.js'
 import * as pedidosRepuestos from './pedidos-repuestos.js'
 import * as pedidosMotos from './pedidos-motos.js'
+import * as contadorMotos from './contador-motos.js'
 
 let ingresosModulePromise = null
 
@@ -130,6 +131,15 @@ export async function handleIpc(channel, args) {
       return pedidosRepuestos.actualizarEstadoPedidoRepuestos(args[0] || {})
     case 'pedidos-repuestos:delete':
       return pedidosRepuestos.borrarPedidoRepuestos(args[0] || {})
+
+    case 'contador-motos:acceso':
+      return contadorMotos.tieneAcceso(args[0] || {})
+    case 'contador-motos:list':
+      return contadorMotos.listar(args[0] || {})
+    case 'contador-motos:save':
+      return contadorMotos.guardar(args[0] || {})
+    case 'contador-motos:delete':
+      return contadorMotos.borrar(args[0] || {})
 
     case 'pedidos-motos:list':
       return pedidosMotos.listarPedidosMotos()
